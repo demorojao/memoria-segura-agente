@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "memoria-segura-agente"
+version = "0.1.0"
+description = "Memória de agente com proveniência/TTL/isolamento (ASI06) e allowlist MCP com pin de descrição (ASI04)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "João Vitor Joukoski da Cruz" }]
+keywords = ["agent-security", "owasp", "mcp", "memory-poisoning", "guardrails"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
