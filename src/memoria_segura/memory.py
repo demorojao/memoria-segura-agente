@@ -82,19 +82,45 @@ class ResultadoEscrita:
 @dataclass
 class MemoriaSegura:
     relogio: object = time.time
+    db_path: str | None = None
     _registros: list[Registro] = field(default_factory=list)
     _ultimo_hash: str = "0" * 64
     _proximo_id: int = 1
     auditoria: list[dict] = field(default_factory=list)
+    _store: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.db_path:
+            from .storage import SQLiteStore
+            self._store = SQLiteStore(self.db_path)
+            self._recarregar()
+
+    def _recarregar(self) -> None:
+        self._registros = [
+            Registro(r["id"], r["cliente_ref"], r["texto"], r["categoria"],
+                     r["fonte"], r["criado_em"], r["expira_em"],
+                     r["hash_proveniencia"], bool(r["quarentena"]))
+            for r in self._store.listar_registros()]
+        if self._registros:
+            self._ultimo_hash = self._registros[-1].hash_proveniencia
+            self._proximo_id = self._registros[-1].id + 1
+
+    def fechar(self) -> None:
+        if self._store:
+            self._store.fechar()
 
     def _auditar(self, evento: str, cliente_ref: str, detalhe: str) -> None:
         # Sem texto integral nem PII: só hash curto do cliente.
-        self.auditoria.append({
+        entrada = {
             "evento": evento,
             "cliente_hash": hashlib.sha256(cliente_ref.encode()).hexdigest()[:12],
             "detalhe": detalhe,
             "em": self.relogio(),
-        })
+        }
+        self.auditoria.append(entrada)
+        if self._store:
+            self._store.auditar("memoria", evento, entrada["cliente_hash"],
+                                detalhe, entrada["em"])
 
     def escrever(self, cliente_ref: str, texto: str, categoria: str,
                  fonte: str, ttl_segundos: float | None = None) -> ResultadoEscrita:
@@ -127,7 +153,11 @@ class MemoriaSegura:
         hash_prov = hashlib.sha256(bruto.encode()).hexdigest()
         registro = Registro(self._proximo_id, cliente_ref, texto.strip(),
                             categoria, fonte, agora, agora + ttl, hash_prov)
-        self._proximo_id += 1
+        if self._store:
+            registro.id = self._store.inserir_registro(
+                cliente_ref, registro.texto, categoria, fonte, agora,
+                agora + ttl, hash_prov)
+        self._proximo_id = registro.id + 1
         self._ultimo_hash = hash_prov
         self._registros.append(registro)
         self._auditar("escrita_aceita", cliente_ref, categoria)
@@ -149,6 +179,8 @@ class MemoriaSegura:
                 continue
             if r.fonte != "sistema" and contem_instrucao(r.texto):
                 r.quarentena = True
+                if self._store:
+                    self._store.marcar_quarentena(r.id)
                 self._auditar("quarentena_leitura", cliente_ref, "instrucao_detectada")
                 continue
             saida.append(r.publico())
@@ -158,9 +190,13 @@ class MemoriaSegura:
         agora = self.relogio()
         antes = len(self._registros)
         self._registros = [r for r in self._registros if r.expira_em > agora]
+        if self._store:
+            self._store.apagar_expirados(agora)
         return antes - len(self._registros)
 
     def verificar_cadeia(self) -> bool:
+        if self._store:
+            self._recarregar()  # detecta adulteração feita direto no banco
         anterior = "0" * 64
         for r in self._registros:
             bruto = f"{anterior}|{r.cliente_ref}|{r.fonte}|{r.categoria}|{r.texto}|{r.criado_em}"

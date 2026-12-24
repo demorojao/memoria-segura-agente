@@ -13,6 +13,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
+import time
 
 
 def _normalizar(texto: str) -> str:
@@ -66,25 +67,52 @@ class ResultadoVerificacao:
 @dataclass
 class RegistroMCP:
     """Allowlist pinada. Aprovar é ato humano; verificar é automático."""
+    db_path: str | None = None
     _aprovadas: dict[tuple[str, str], FerramentaAprovada] = field(default_factory=dict)
     auditoria: list[dict] = field(default_factory=list)
+    _store: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.db_path:
+            from .storage import SQLiteStore
+            self._store = SQLiteStore(self.db_path)
+            for r in self._store.listar_aprovadas():
+                self._aprovadas[(r["servidor"], r["ferramenta"])] = FerramentaAprovada(
+                    r["servidor"], r["ferramenta"], r["versao"],
+                    r["hash_descricao"], r["hash_schema"])
+
+    def fechar(self) -> None:
+        if self._store:
+            self._store.fechar()
+
+    def _auditar(self, entrada: dict) -> None:
+        self.auditoria.append(entrada)
+        if self._store:
+            self._store.auditar("mcp", entrada["evento"], "",
+                                entrada.get("motivo", entrada.get("versao", "")),
+                                time.time())
 
     def aprovar(self, servidor: str, ferramenta: str, versao: str,
                 descricao: str, schema: dict) -> ResultadoVerificacao:
         if descricao_suspeita(descricao):
             return ResultadoVerificacao(False, "descricao_com_instrucao_oculta")
-        self._aprovadas[(servidor, ferramenta)] = FerramentaAprovada(
+        aprovada = FerramentaAprovada(
             servidor, ferramenta, versao,
             hash_descricao(descricao), hash_schema(schema))
-        self.auditoria.append({"evento": "aprovada", "servidor": servidor,
-                                "ferramenta": ferramenta, "versao": versao})
+        self._aprovadas[(servidor, ferramenta)] = aprovada
+        if self._store:
+            self._store.salvar_aprovada(servidor, ferramenta, versao,
+                                        aprovada.hash_descricao,
+                                        aprovada.hash_schema)
+        self._auditar({"evento": "aprovada", "servidor": servidor,
+                       "ferramenta": ferramenta, "versao": versao})
         return ResultadoVerificacao(True, "aprovada")
 
     def verificar(self, servidor: str, ferramenta: str, versao: str,
                   descricao: str, schema: dict) -> ResultadoVerificacao:
         def bloquear(motivo: str) -> ResultadoVerificacao:
-            self.auditoria.append({"evento": "bloqueada", "servidor": servidor,
-                                    "ferramenta": ferramenta, "motivo": motivo})
+            self._auditar({"evento": "bloqueada", "servidor": servidor,
+                           "ferramenta": ferramenta, "motivo": motivo})
             return ResultadoVerificacao(False, motivo)
 
         aprovada = self._aprovadas.get((servidor, ferramenta))
@@ -101,4 +129,10 @@ class RegistroMCP:
         return ResultadoVerificacao(True, "ok")
 
     def revogar(self, servidor: str, ferramenta: str) -> bool:
-        return self._aprovadas.pop((servidor, ferramenta), None) is not None
+        existia = self._aprovadas.pop((servidor, ferramenta), None) is not None
+        if self._store:
+            existia = self._store.apagar_aprovada(servidor, ferramenta) or existia
+        if existia:
+            self._auditar({"evento": "revogada", "servidor": servidor,
+                           "ferramenta": ferramenta})
+        return existia
