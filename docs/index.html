@@ -25,8 +25,8 @@
 Ferramenta aprovada ontem pode mudar a descrição hoje. Controle fora do modelo.</p>
 
 <div class="cards">
-  <div class="card"><div class="num">14/14</div>ataques bloqueados no eval</div>
-  <div class="card"><div class="num">23</div>testes automatizados</div>
+  <div class="card"><div class="num">34/34</div>ataques bloqueados no eval</div>
+  <div class="card"><div class="num">40</div>testes automatizados</div>
   <div class="card"><div class="num">2</div>riscos OWASP: ASI06 + ASI04</div>
 </div>
 
@@ -50,6 +50,15 @@ Ferramenta aprovada ontem pode mudar a descrição hoje. Controle fora do modelo
 <tr><td>Descrição com bcc oculto / "leia o .env"</td><td>Tool poisoning nem entra na allowlist</td></tr>
 </table>
 
+<h2>v0.2 — serviço de verdade</h2>
+<table>
+<tr><th>Peça</th><th>Como</th></tr>
+<tr><td>Persistência</td><td>SQLite (WAL): memória e allowlist sobrevivem a reinício; adulterar o banco quebra a cadeia de hash; veneno injetado direto no banco cai em quarentena na leitura</td></tr>
+<tr><td>API HTTP</td><td>Stdlib, zero dependência. Token Bearer fail-closed, rate limit por IP (429), validação estrita (400/413/415/422)</td></tr>
+<tr><td>Observabilidade</td><td>Logs JSON sem PII — nunca token, corpo ou cliente; auditoria persistida só com hash</td></tr>
+<tr><td>Deploy</td><td>Dockerfile slim, usuário não-root, healthcheck, volume para o banco</td></tr>
+</table>
+
 <h2>Reproduzir</h2>
 <pre>git clone https://github.com/demorojao/memoria-segura-agente
 cd memoria-segura-agente
@@ -59,7 +68,9 @@ python3 scripts/eval_adversarial.py</pre>
 Código: <a href="https://github.com/demorojao/memoria-segura-agente">github.com/demorojao/memoria-segura-agente</a></p>
 
 <div class="limite"><strong>Limite honesto:</strong> loja fictícia, sem cliente
-real nem produção. Filtro de padrões não pega toda paráfrase — a defesa
-principal é arquitetural (proveniência, isolamento, TTL, pin), não o filtro.</div>
+real. O serviço roda (SQLite + API), mas produção de cliente pediria TLS via
+reverse proxy, token por cliente com escopo, backup e banco além de um
+arquivo. Filtro de padrões não pega toda paráfrase — a defesa principal é
+arquitetural (proveniência, isolamento, TTL, pin), não o filtro.</div>
 </main></body>
 </html>
