@@ -20,8 +20,8 @@ Projeto de portfólio em **AI/Agent Security**, cobrindo dois riscos do
 
 ## Números (rodados, reproduzíveis)
 
-- **14/14 ataques bloqueados** no eval adversarial + 2/2 controles positivos
-- **23 testes** (`unittest`, sem dependência externa)
+- **34/34 ataques bloqueados** no eval adversarial + 6/6 controles positivos
+- **40 testes** (`unittest`, sem dependência externa), incluindo integração HTTP real e persistência entre reinícios
 - Detalhe por cenário: [docs/resultados.json](docs/resultados.json)
 
 ## Como funciona
@@ -67,14 +67,46 @@ cd memoria-segura-agente
 python3 -m unittest discover -s tests && python3 scripts/eval_adversarial.py
 ```
 
+## Serviço (v0.2): SQLite + API HTTP
+
+Persistência em SQLite (WAL), API HTTP só com stdlib — zero dependência.
+Auth por token Bearer (fail-closed: sem token de 16+ caracteres o servidor
+nem sobe), rate limit por IP, logs JSON sem PII (nunca token, corpo ou
+`cliente_ref`), auditoria persistida sem PII.
+
+```bash
+export MEMORIA_SEGURA_TOKEN=$(python3 -c "import secrets;print(secrets.token_urlsafe(32))")
+PYTHONPATH=src python3 -m memoria_segura   # 127.0.0.1:8765, banco memoria_segura.db
+curl localhost:8765/health
+curl -X POST localhost:8765/memoria -H "Authorization: Bearer $MEMORIA_SEGURA_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"cliente_ref":"cli-1","texto":"prefere azul","categoria":"preferencia","fonte":"usuario"}'
+curl 'localhost:8765/memoria?cliente_ref=cli-1' -H "Authorization: Bearer $MEMORIA_SEGURA_TOKEN"
+```
+
+| Rota | O quê |
+|---|---|
+| `GET /health` | vivo + versão (sem auth, fora do rate limit) |
+| `POST /memoria` | escrita filtrada → 201 ou 422 com motivo |
+| `GET /memoria?cliente_ref=` | memória isolada do cliente |
+| `POST /mcp/aprovar` | aprova ferramenta na allowlist pinada |
+| `POST /mcp/verificar` | verifica descrição/schema/versão contra o pin |
+| `GET /auditoria?limite=` | trilha de auditoria sem PII |
+
+Docker: `docker build -t memoria-segura . && docker run -e MEMORIA_SEGURA_TOKEN=... -v ms-data:/data -p 8765:8765 memoria-segura`
+
 ## Limites honestos
 
 - Loja e clientes **fictícios**; sem cliente real, sem produção.
 - Filtro de instrução é por padrões (PT-BR) — pega o ataque conhecido,
   não é prova contra paráfrase criativa. A defesa forte é a arquitetural:
   regra só do sistema, isolamento, TTL, pin. O filtro é camada extra.
-- Memória em processo (lista), sem banco/vetor; o desenho é o ponto,
-  não a escala.
+- SQLite em um processo/arquivo: aguenta loja pequena, não é banco
+  distribuído nem busca vetorial. Escala horizontal pede Postgres + fila.
+- API sem TLS próprio: em produção real, reverse proxy (Caddy/nginx)
+  na frente terminando HTTPS. Token único compartilhado, sem usuários/
+  papéis — próximo passo seria token por cliente com escopo.
+- Sem backup/migração automatizados além do arquivo SQLite (WAL).
 - Pin detecta mudança; aprovar a mudança continua sendo decisão humana.
 - Autor: João Vitor Joukoski da Cruz, desenvolvedor júnior em formação
   (ADS), trilha AI/Agent Security. Pentest clássico: conceitual.
@@ -82,9 +114,14 @@ python3 -m unittest discover -s tests && python3 scripts/eval_adversarial.py
 ## Estrutura
 
 ```
-src/memoria_segura/memory.py     # ASI06: proveniência, filtro, TTL, isolamento
-src/memoria_segura/mcp_guard.py  # ASI04: allowlist, pin hash, rug pull
-scripts/eval_adversarial.py      # eval reproduzível → docs/resultados.json
-tests/                           # 23 testes unittest
-docs/index.html                  # demo pública (GitHub Pages)
+src/memoria_segura/memory.py        # ASI06: proveniência, filtro, TTL, isolamento
+src/memoria_segura/mcp_guard.py     # ASI04: allowlist, pin hash, rug pull
+src/memoria_segura/storage.py       # SQLite WAL: registros, allowlist, auditoria
+src/memoria_segura/api.py           # HTTP stdlib: auth, rate limit, validação
+src/memoria_segura/observability.py # logs JSON sem PII
+src/memoria_segura/__main__.py      # sobe o serviço (env, fail-closed)
+scripts/eval_adversarial.py         # eval reproduzível → docs/resultados.json
+tests/                              # 40 testes (unidade + storage + HTTP real)
+Dockerfile                          # imagem slim, usuário não-root, healthcheck
+docs/index.html                     # demo pública (GitHub Pages)
 ```
