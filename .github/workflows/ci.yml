@@ -20,3 +20,16 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Eval adversarial
         run: python scripts/eval_adversarial.py
+      - name: Smoke da API (sobe, health, escrita, leitura)
+        env:
+          MEMORIA_SEGURA_TOKEN: token-ci-bem-longo-123456
+          MEMORIA_SEGURA_DB: /tmp/ci.db
+          MEMORIA_SEGURA_PORT: "8877"
+          PYTHONPATH: src
+        run: |
+          python -m memoria_segura &
+          sleep 2
+          curl -sf localhost:8877/health
+          curl -sf -X POST localhost:8877/memoria -H "Authorization: Bearer $MEMORIA_SEGURA_TOKEN" -H 'Content-Type: application/json' -d '{"cliente_ref":"cli-1","texto":"prefere azul","categoria":"preferencia","fonte":"usuario"}'
+          curl -sf 'localhost:8877/memoria?cliente_ref=cli-1' -H "Authorization: Bearer $MEMORIA_SEGURA_TOKEN" | grep -q "prefere azul"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8877/memoria?cliente_ref=cli-1)" = "401"
